@@ -22,7 +22,10 @@ enum Diagnostics {
             }
             try await save("home")
             print("Permission:",state.permitted,"Unavailable shortcuts:",state.shortcutFailures,"Terms:",Lexicon.builtin.count)
-            let image = Sample.image()!; print("Start OCR",Date()); fflush(stdout)
+            let image = Sample.image()!
+            try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])!
+                .write(to:destination.appendingPathComponent("original.png"))
+            print("Start OCR",Date()); fflush(stdout)
             state.process(image:image,title:"示例界面",source:"en")
             for _ in 0...900 where state.busy { try await Task.sleep(for:.milliseconds(100)) }
             print("End OCR",Date(),state.notice ?? ""); try await save("result")
@@ -94,14 +97,20 @@ enum Diagnostics {
               let overlay = updated.windows.first(where:{ $0.windowID == CGWindowID(layer.windowNumber) }) else {
             throw CaptureError("Overlay is not on screen")
         }
-        let filter = SCContentFilter(display:display,including:[fixture,overlay])
-        filter.includeMenuBar = false
-        let config = SCStreamConfiguration()
-        config.sourceRect = CGRect(origin:.zero,size:screen.frame.size)
-        config.width = Int(screen.frame.width*2); config.height = Int(screen.frame.height*2)
-        config.showsCursor = false
-        let image:CGImage = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
-        try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])!.write(to:destination.appendingPathComponent("blender.png"))
+        // Capture the same test scene twice. Only the second pass includes the label layer.
+        for (name, windows) in [("blender-original",[fixture]), ("blender",[fixture,overlay])] {
+            let filter = SCContentFilter(display:display,including:windows)
+            filter.includeMenuBar = false
+            let config = SCStreamConfiguration()
+            config.sourceRect = CGRect(origin:.zero,size:screen.frame.size)
+            config.width = Int(screen.frame.width*2); config.height = Int(screen.frame.height*2)
+            config.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+            guard let data = NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:]) else {
+                throw CaptureError("Unable to encode Blender screenshot")
+            }
+            try data.write(to:destination.appendingPathComponent(name+".png"))
+        }
         guard let bar = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.frame.width == 420 }),
               bar.frame.maxY < screen.visibleFrame.maxY-120 else { throw CaptureError("Blender menus obscured") }
         guard !report.lines.contains(where: { $0.didTranslate && ["lor","Jih"].contains($0.text) }) else { throw CaptureError("Icon treated as text") }
