@@ -14,10 +14,10 @@ enum Lexicon {
         return entries
     }()
 
-    static func match(_ text: String, custom: [String:String], domain: [String:String] = [:]) -> String? {
+    static func match(_ text: String, custom: [String:String], domain: [String:String] = [:], fallback:[String:String] = [:]) -> String? {
         func lookup(_ word: String) -> String? {
             let k = key(word)
-            return custom[k] ?? domain[k] ?? builtin[k]
+            return custom[k] ?? domain[k] ?? fallback[k] ?? builtin[k]
         }
         if let exact = lookup(text) { return exact }
         var label = text.trimmingCharacters(in: .whitespacesAndNewlines)

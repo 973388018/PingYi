@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "PingYi",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(name: "PingYi"),
         .testTarget(name: "PingYiTests", dependencies: ["PingYi"])

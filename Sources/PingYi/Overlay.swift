@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct LabelStyle {
+struct LabelStyle: Equatable {
     var theme: String = "auto"
     var size: Double = 1
     var opacity: Double = 1
@@ -92,14 +92,16 @@ final class LabelCanvas: NSView {
     private var style = LabelStyle()
     var masks = [CGRect]() { didSet { if oldValue != masks { needsDisplay = true } } }
     func set(_ lines:[Fragment], image:CGImage, style:LabelStyle) {
-        self.lines = lines.filter(\.didTranslate)
+        let next = lines.filter(\.didTranslate)
+        let layoutChanged = self.lines != next || self.style != style
+        let palette = Palette(image:image,sample:style.theme == "auto" && !next.isEmpty)
+        let nextColors = next.map { palette.colors(for:$0.box,theme:style.theme) }
+        if !layoutChanged, backgroundImage == nil,
+           colors.elementsEqual(nextColors,by:{ $0.0 == $1.0 && $0.1 == $1.1 }) { return }
+        self.lines = next
         self.style = style
-        gaps = LabelLayout.alignmentGaps(self.lines)
-        if self.lines.isEmpty { colors = [] }
-        else {
-            let palette = Palette(image:image,sample:style.theme == "auto")
-            colors = self.lines.map { palette.colors(for:$0.box,theme:style.theme) }
-        }
+        if layoutChanged { gaps = LabelLayout.alignmentGaps(next) }
+        colors = nextColors
         needsDisplay = true
     }
     static func renderPNG(_ image:CGImage,lines:[Fragment],style:LabelStyle) throws -> Data {
@@ -191,7 +193,7 @@ final class Overlay {
         initialBarOrigin = p.frame.origin
         windowMissing = { [weak state] in state?.stop(restore:false) }
         windowResized = { [weak state] in
-            guard let state, state.active, !state.busy else { return }
+            guard let state, state.active else { return }
             state.refresh()
         }
     }
@@ -215,7 +217,7 @@ final class Overlay {
             let layer = layers[index]
             layers[index].size = frame.frame.size
             if case .window = frame.target { resize = ResizeTracker() }
-            layer.panel.setFrame(frame.frame,display:false)
+            if layer.panel.frame != frame.frame { layer.panel.setFrame(frame.frame,display:false) }
             layer.canvas.set(report.lines,image:frame.image,style:style)
             if case .window = frame.target, watch == nil {
                 watch = Timer.scheduledTimer(withTimeInterval:0.18,repeats:true) { [weak self] _ in
@@ -285,7 +287,7 @@ struct ControlStrip: View {
                 .help(state.latest?.warning ?? "查看对照文本")
             Spacer(minLength:0)
             tool(state.showing ? "eye" : "eye.slash","切换原文和译文  ⌥⌘T") { state.toggle() }
-            tool("arrow.clockwise","重新翻译") { state.refresh() }.disabled(state.busy)
+            tool("arrow.clockwise","刷新变化区域，按住 ⌥ 点击可完整重识别") { state.refresh(force:NSEvent.modifierFlags.contains(.option)) }
             tool(state.live ? "pause.circle" : "play.circle",state.live ? "暂停实时翻译" : "开启实时翻译") { state.switchLive() }
             tool("doc.on.doc","复制译文") { state.copyLatest() }.disabled(state.latest == nil)
             tool("list.bullet.rectangle","查看对照文本") { state.showLatest() }.disabled(state.latest == nil)
@@ -300,6 +302,11 @@ struct ControlStrip: View {
         .overlay(Capsule().stroke(.white.opacity(0.21)))
         .shadow(color:.black.opacity(0.22),radius:6,y:3)
         .frame(width:420,height:64)
+        .background {
+            if #available(macOS 15.0, *), Translator.useRelay {
+                TranslationHost(relay:state.translator.relay)
+            }
+        }
     }
     func tool(_ icon:String,_ hint:String,action:@escaping ()->Void) -> some View {
         Button(action:action) { Image(systemName:icon).font(.system(size:15,weight:.medium)).frame(width:21,height:32).contentShape(Rectangle()) }.help(hint)

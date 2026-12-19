@@ -4,13 +4,17 @@
 <h1 align="center">屏译 · PingYi</h1>
 <p align="center"><strong>在 Mac 上，把窗口、屏幕或截图中的外语界面翻译成简体中文。</strong></p>
 <p align="center">
-  <a href="https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.2/PingYi-1.2-macOS-M6.zip"><strong>下载屏译 1.2 · Apple M6 · ZIP</strong></a>
+  <a href="https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.3/PingYi-1.3-macOS14-Universal.zip"><strong>下载 1.3 通用版 · macOS 14 及以上</strong></a>
+  &nbsp; · &nbsp; <a href="https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.3/PingYi-1.3-macOS-M6.zip"><strong>M6 专用版</strong></a>
   &nbsp; · &nbsp; <a href="#安装与首次使用">安装指南</a>
+  &nbsp; · &nbsp; <a href="#音乐制作">音乐制作</a>
   &nbsp; · &nbsp; <a href="#从源码构建">源码构建</a>
   &nbsp; · &nbsp; <a href="#常见问题">常见问题</a>
 </p>
 
 屏译把中文覆盖在原文所在的位置。点击译文下方的按钮，操作仍然由原应用接收。按 **⌥⌘T** 可随时切回原文，适合一边看英文教程，一边使用 Blender 等专业软件。原应用的界面语言和资源文件保持不变。
+
+**1.3 新增**　[1,198 条音乐制作术语](#音乐制作) · [自定义术语导入与备份](#语言与术语) · [刷新性能实测](#m6-性能与测试结果) · [版本说明](releases/1.3/README.md)
 
 ![Blender 同一场景前后对比。左侧为英文菜单与属性面板，右侧为屏译的简体中文浮层](docs/images/blender-comparison.jpg)
 
@@ -24,15 +28,18 @@
 
 | 项目 | 说明 |
 | --- | --- |
-| 预编译包 | [PingYi-1.2-macOS-M6.zip](https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.2/PingYi-1.2-macOS-M6.zip) · 约 1.6 MiB · [SHA-256 校验文件](releases/1.2/SHA256SUMS) |
-| 运行环境 | macOS 26 或更高版本。下载包专为 Apple M6 编译，其他 Apple 芯片机型请在目标 Mac 上[从源码构建](#从源码构建) |
+| **macOS 14 / 15 通用版** | [下载 Universal ZIP](https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.3/PingYi-1.3-macOS14-Universal.zip) · 约 1.0 MiB · Apple 芯片与 Intel 各有原生可执行文件，也可在更新的系统上使用 |
+| **Apple M6 专用版** | [下载 M6 ZIP](https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.3/PingYi-1.3-macOS-M6.zip) · 约 683 KiB · macOS 26 及以上，仅限 Apple M6 |
+| 校验和 | [两个软件包的 SHA-256](releases/1.3/SHA256SUMS) · [版本说明](releases/1.3/) |
 | 签名 | 本地临时签名，未经过 Apple 公证。下载后系统可能拦截首次启动，遇到拦截可审阅源码并在本机构建 |
 | 翻译资源 | 内置常用界面术语，可按需下载 macOS 翻译语言包。无需配置 API 密钥。使用普通翻译功能无需安装 Blender |
+
+**旧系统如何选择**　macOS 14 Sonoma 和 macOS 15 Sequoia 都下载通用版。macOS 14 使用 Vision 识别和本地术语替换，支持 2,080 条内置词条、自定义术语和本机 Blender 词典。没有匹配的句子会保留原文。macOS 15 可使用系统翻译任务处理词典以外的文字，可用语言以本机为准。macOS 13 及更早版本不在此包支持范围内。
 
 1. 解压 ZIP，把 **屏译.app** 拖进「应用程序」再打开。升级前请先导出需要保留的对照文本，按 **⌘Q** 退出旧版，再替换同一位置的应用。
 2. 在「使用指南」点 **试译示例界面**。示例不需要屏幕录制权限，可以先看识别结果，试用「查看原图」和「对照文本」。
 3. 需要翻译真实窗口时，进入「偏好设置」→「屏幕录制」→「去授权」。在系统设置的「隐私与安全性」→「屏幕与系统录音」中允许屏译，按系统提示退出并重新打开。
-4. 选择原文语言，点击 **下载语言包**，按系统提示准备原文语言和简体中文。自动检测时默认先检查英语包。未安装语言包时仍能匹配本地术语，其他内容会保留原文。
+4. 在 macOS 15 及以上系统选择原文语言，点击 **下载语言包**，按系统提示准备原文语言和简体中文。自动检测时默认先检查英语包。未安装语言包时仍能匹配本地术语，其他内容会保留原文。
 5. 切到要翻译的应用，按 **⌥⌘W** 点选窗口，或按 **⌥⌘S** 翻译当前显示器。用 **⌥⌘X** 结束翻译。
 
 <details>
@@ -41,10 +48,10 @@
 在 ZIP 所在文件夹打开终端并运行以下命令。
 
 ```sh
-shasum -a 256 PingYi-1.2-macOS-M6.zip
+shasum -a 256 PingYi-1.3-*.zip
 ```
 
-将输出的 64 位十六进制值与 [SHA256SUMS](releases/1.2/SHA256SUMS) 比较。校验值不同请重新下载。此步骤可核对文件内容，不能代替开发者身份签名或 Apple 公证。
+将输出的 64 位十六进制值与 [SHA256SUMS](releases/1.3/SHA256SUMS) 比较。校验值不同请重新下载。此步骤可核对文件内容，不能代替开发者身份签名或 Apple 公证。
 
 </details>
 
@@ -71,7 +78,7 @@ shasum -a 256 PingYi-1.2-macOS-M6.zip
 | 控件 | 作用 |
 | --- | --- |
 | 眼睛 · **⌥⌘T** | 隐藏或恢复译文，便于查找原文 |
-| 环形箭头 | 重新识别当前目标，适合刚展开新菜单或切换面板时使用 |
+| 环形箭头 | 检查当前画面的变化，复用未变区域。按住 **⌥** 点击可对整个目标重新识别 |
 | 播放 / 暂停 | 开关实时翻译。暂停后保留当前结果 |
 | 双页 | 把当前译文复制到剪贴板 |
 | 列表 | 查看原文和译文，支持逐行复制、导出文本 |
@@ -88,6 +95,30 @@ shasum -a 256 PingYi-1.2-macOS-M6.zip
 - **原位预览** 可以切换「查看原图」和「显示译文」。请在离开图片预览前保存需要的 PNG，翻译记录只保留文本。
 - **对照文本** 保留原文和译文，适合查看浮层里放不下的长句。「导出文本」生成 UTF-8 编码的 TXT 文件。
 
+## 音乐制作
+
+在「使用指南」选择 **试译混音面板**，无需打开工程即可体验。下面是内置演示面板的实际 OCR 和翻译输出。识别出的 13 个片段中，9 个控件译成中文，4 个参数值保持原样。[查看完整结果页](docs/images/music.png)
+
+| 原始混音面板 | 屏译中文浮层 |
+| :---: | :---: |
+| ![英文压缩器，阈值为负 18 分贝，压缩比为四比一](docs/images/music-original.png) | ![中文压缩器，侧链指示灯和数值保持不变](docs/images/music-translated.png) |
+
+**怎样选词库**　主页「简体中文」右边的书本菜单默认为「自动匹配」。屏幕翻译按窗口归属和位置判断专业领域。导入图片、粘贴文本时根据界面词汇推断。同一个 `Scale` 在音乐界面可译为「音阶」，在 Blender 中则为「缩放」。
+
+1. 打开音乐工作站，按 **⌥⌘W** 选择编曲窗口。要同时看调音台和独立插件，可以用 **⌥⌘S**。
+2. 插件被宿主进程隐藏、截图只剩少量标签或自动选择不准时，把书本菜单改成 **音乐制作**，再用 **⌥⌘R** 框选插件。离开音乐软件后可切回「自动匹配」或「通用界面」。
+3. 播放工程时可以只框选需要阅读的面板，减少波形、播放头和电平表引起的重复识别。要查看精确参数，可按 **⌥⌘T** 暂时查看原文。
+
+| 使用场景 | 覆盖的常用界面或控件 |
+| --- | --- |
+| Logic Pro、GarageBand | 智能控制、软件乐器、轨道堆栈、钢琴卷帘、原位缩混 |
+| Ableton Live、FL Studio | 会话视图、片段启动、时间伸缩标记、通道机架、自动化片段 |
+| Cubase、Studio One、Pro Tools、REAPER | 调音台、音频弯曲、弹性音频、播放引擎、路由矩阵 |
+| FabFilter、Waves、iZotope 等效果器 | 侧链、阈值、压缩比、增益衰减、过采样、真峰值、综合响度 |
+| Kontakt、Serum 等采样器与合成器 | 键区、力度范围、轮替采样、波表位置、振荡器、包络、调制矩阵 |
+
+以上为术语和应用识别的覆盖范围。测试使用了应用名称、标识符、模拟混合窗口和内置混音面板，未逐款实机验证第三方软件。非常规字体、图标式按钮、独立插件外壳和连续变化的读数仍可能影响识别。音名、拍号、压缩比以及带 dB、LUFS、Hz、ms、BPM 等单位的常见数值会尽量保留。
+
 ## Blender 使用技巧
 
 1. **先选对显示器。** 将 Blender 放在目标屏幕上，在屏译的「全屏翻译」下方选择这块屏幕。若选的是「鼠标所在屏幕」，先把鼠标移回 Blender 再按 **⌥⌘S**。
@@ -101,9 +132,16 @@ shasum -a 256 PingYi-1.2-macOS-M6.zip
 
 输出语言固定为**简体中文**。原文可选自动检测，或指定英语、日语、韩语、法语、德语、西班牙语、意大利语、葡萄牙语、俄语、荷兰语、土耳其语、泰语、越南语、阿拉伯语、印度尼西亚语、波兰语。可下载的语言组合以本机系统显示为准。
 
-屏译内置 **756 条**通用界面术语。自定义术语优先，匹配时忽略英文大小写并合并多余空格。添加术语时，建议先在「对照文本」确认识别出来的完整原文。
+屏译内置 **2,080 条**术语，其中音乐制作 1,198 条、Blender 126 条、通用界面 756 条。Blender 本机词典另计。自定义术语优先，匹配时忽略英文大小写并合并多余空格。添加术语时，建议先在「对照文本」确认识别出来的完整原文。
 
 例如，若团队习惯把 `Viewport Display` 叫作「视口显示」，可在「术语库」分别输入这两个值，点「添加术语」，再重新翻译。想调整译法时，点击已有词条进行修改。自定义术语不会改写 Blender 自带的词典。
+
+[查看术语库界面](docs/images/glossary.png) · [下载 CSV 示例](docs/music-glossary.csv)
+
+- **查找和修改**　侧边栏打开「术语库」，选择「音乐制作」后可以进一步筛选分类。支持原文、中文译文或分类搜索。点选词条，在顶部编辑译法并保存。自定义词条应用于所有软件，在「自定义」中删除可恢复默认译法。
+- **批量导入**　支持 UTF-8 编码的 CSV、TSV 和 JSON，单个文件不超过 4 MB。CSV 或 TSV 每行两列，依次为原文和译文。可使用「原文,译文」表头。JSON 使用原文到中文译文的键值对。
+- **处理冲突**　导入前会提示新增、冲突和跳过的数量。表格中重复的原文保留第一条有效记录。遇到已经自定义的译法，默认只加新词，也可以明确选择「导入并覆盖冲突」。
+- **备份**　点击「导出」将自定义术语保存为 JSON，换机后可以直接导入。导出的文件不含内置词典和翻译记录。
 
 ## 常见问题
 
@@ -122,7 +160,7 @@ shasum -a 256 PingYi-1.2-macOS-M6.zip
 
 ## 隐私与存储
 
-- 截屏使用 ScreenCaptureKit，文字识别使用 Vision，翻译使用本地术语和系统 Translation 框架。屏译没有自建翻译服务器。下载系统语言包需要联网。
+- 截屏使用 ScreenCaptureKit，文字识别使用 Vision，翻译使用本地术语。macOS 15 及以上还可调用系统 Translation 框架。屏译没有自建翻译服务器。下载系统语言包需要联网。
 - 日常翻译不会自动把截图写入磁盘。实时模式在内存中保留每个目标的上一帧，用于比较画面变化。会话结束后释放该任务的画面缓存。
 - 「翻译记录」只在本次运行内保留最近 50 次的对照文本。同一实时会话更新同一条记录。关闭「保留本次翻译记录」会清空列表，退出应用后记录也会消失。
 - 偏好设置和自定义术语保存在本机。主动复制或导出的内容由剪贴板或选定的文件保存。下方的调试脚本会把测试截图写入 `.build/screens/`。
@@ -135,19 +173,20 @@ shasum -a 256 PingYi-1.2-macOS-M6.zip
 
 | 检查项 | 结果 |
 | --- | --- |
-| Blender 全屏，两次独立运行 | 分别在约 0.88 秒和 0.94 秒显示 41 条和 40 条预览，约 1.54 秒和 1.59 秒完成，两次均译出 62 条 |
+| Blender 全屏，1.3 本次运行 | 约 0.80 秒显示 41 条预览，约 1.25 秒完成 61 条译文 |
+| 手动刷新，画面保持静止 | 同一台 M6 上分别连续刷新 5 次。旧版耗时 578–632 毫秒，中位数 597 毫秒。1.3 耗时 93–107 毫秒，中位数 101 毫秒，5 次均未重复执行 OCR |
+| 混音面板，局部变化 | 将阈值从 −18 dB 改成 −32 dB，重新识别 274,170 / 795,870 个像素，约占 34%。检查了新旧数值替换和其他标签保留 |
 | 重点字段 | 渲染、几何节点、物体模式、立方体、摄像机、运动路径、视图显示和自定义属性均出现 |
 | 窗口 / 全屏 / 选区 | 独立测试窗口的 6 条文字均译出，隐藏、恢复、实时刷新和窗口缩放恢复检查通过 |
-| 静止帧复测 | 模型预热后，对同一张 5K 图片再次扫描，分区比较约 7–9 毫秒，重新识别 0 个分区 |
-| 单元测试 | 13 项通过，覆盖混合文字、术语优先级、分区合并、窗口缩放、语言重试等 |
+| 单元测试 | 20 项通过，包含工作站识别、混合界面、音频参数、词库导入导出、局部识别、强制重扫和连续刷新 |
 
-条数是识别片段的计数，不能直接换算成翻译准确率。静止帧数据只计算重复扫描，不含截屏、翻译、绘制和等待。独立命令行基准在本机有一次首次精确扫描耗时约 110 秒，后续自动检测约 0.58–0.67 秒。首次加载可能明显慢于上表中的应用预览。
+条数是识别片段的计数，不能直接换算成翻译准确率。手动刷新测量从工具条请求开始，到应用完成本轮处理为止。上述降幅限于静止画面，操作插件、移动视图或播放动画时需要重新识别变化区域。独立命令行基准曾出现首次加载耗时约 110 秒的情况，模型预热后耗时会明显不同。
 
-实时刷新可选 0.5、1、2、3、5、10 秒。间隔从每轮处理结束后开始计算。例如识别和显示耗时 0.6 秒，设为 2 秒时，连续两轮的开始时间大约相隔 2.6 秒。
+实时刷新可选 0.5、1、2、3、5、10 秒。1.3 从每轮开始计时，扣除本轮识别耗时，至少留出 0.12 秒休息。同一会话不会并行启动多轮识别。连点刷新最多排队一次，强制重扫优先。
 
 ## 从源码构建
 
-需要 Apple 芯片 Mac、macOS 26 或更高版本，以及含 macOS 26 SDK、支持 Swift 6.2 或更高版本的 Xcode。项目使用 Swift Package Manager 和系统框架，没有第三方包依赖。
+从源码构建需使用支持 Swift 6.2 或更高版本、含 macOS 26 或更新 SDK 的 Xcode。预编译包不需要 Xcode。项目使用 Swift Package Manager 和系统框架，没有第三方包依赖。
 
 ```sh
 git clone https://github.com/973388018/PingYi.git
@@ -156,7 +195,9 @@ cd PingYi
 open dist/屏译.app
 ```
 
-脚本生成图标，编译程序，完成临时签名和签名验证，输出 `dist/屏译.app` 与 `dist/屏译.zip`。在其他 Apple 芯片机型上构建时，脚本会使用默认目标处理器。建议在实际使用的 Mac 上构建。
+脚本生成图标，编译程序，完成临时签名和签名验证，输出 `dist/屏译.app` 与 `dist/屏译.zip`。在其他机型上构建时，脚本会使用默认目标处理器。
+
+要编译 macOS 14 起的通用版，运行 `./build.sh universal`。脚本分别编译 arm64 和 x86_64，合并并签名。输出在 `dist/Universal/屏译.app` 和 `dist/Universal/屏译.zip`。两个架构的最低系统版本都是 14.0，Translation 框架按可用性加载。
 
 <details>
 <summary>开发者指南 · 测试、截图和性能复测</summary>
@@ -172,12 +213,13 @@ Tools/check-blender.sh
 - `swift test` 运行单元测试。依赖本机英语语言包或 Blender 词典的用例可能因环境缺失而跳过。
 - `Tools/check.sh` 使用单独的测试偏好和测试窗口，验证图片识别、窗口、全屏、选区、实时翻译与缩放恢复。示例原图和译图分别保存在 `.build/screens/original.png` 和 `.build/screens/translated.png`。
 - `Tools/check-blender.sh` 要求 Blender 位于 `/Applications/Blender.app`。脚本使用临时用户目录和默认场景，结束时关闭测试进程。英文原图与译文截图分别保存在 `.build/screens/blender-original.png` 和 `.build/screens/blender.png`。
-- 两个界面脚本需要可用的桌面会话和屏幕录制权限。调试构建位于 `.build/屏译.app`。测试不会自动下载语言包。
+- 在 macOS 15 及以上安装英语和简体中文系统语言包后，使用 `Tools/check.sh --test-relay` 可测试主窗口与浮动工具条中的系统翻译任务。
+- 两个界面脚本使用 macOS 14.2 及以上的菜单栏隔离功能，需要可用的桌面会话和屏幕录制权限。调试构建位于 `.build/屏译.app`。测试不会自动下载语言包。
 
 在 M6 上可用上一步的英文截图对比不同并发设置。基准会把识别文字输出到终端，请使用无敏感内容的测试图片。
 
 ```sh
-swiftc -O -target-cpu apple-m6 Sources/PingYi/{TranslationEngine,Blender,Lexicon,OCR,Capture}.swift Tools/Benchmark.swift -o .build/bench
+swiftc -O -target-cpu apple-m6 Sources/PingYi/{TranslationEngine,Blender,Lexicon,OCR,Capture,Terminology}.swift Tools/Benchmark.swift -o .build/bench
 .build/bench .build/screens/blender-original.png
 ```
 
@@ -194,9 +236,20 @@ swiftc -O -target-cpu apple-m6 Sources/PingYi/{TranslationEngine,Blender,Lexicon
 | [Capture.swift](Sources/PingYi/Capture.swift) · [OCR.swift](Sources/PingYi/OCR.swift) | 窗口和显示器坐标、分区识别、静止画面复用 |
 | [TranslationEngine.swift](Sources/PingYi/TranslationEngine.swift) · [Lexicon.swift](Sources/PingYi/Lexicon.swift) | 原文语言、批量翻译、失败重试和内置术语 |
 | [Blender.swift](Sources/PingYi/Blender.swift) · [Overlay.swift](Sources/PingYi/Overlay.swift) | Blender 识别与词典、浮层取色、排版和窗口跟随 |
+| [Terminology.swift](Sources/PingYi/Terminology.swift) · [Glossary.swift](Sources/PingYi/Glossary.swift) | 音乐制作和 Blender 专业词条、应用识别、分类搜索、自定义术语导入与备份 |
 | [Diagnostics.swift](Sources/PingYi/Diagnostics.swift) · [CoreTests.swift](Tests/PingYiTests/CoreTests.swift) | 调试截图、集成检查与单元测试 |
 
 </details>
+
+## 1.3 更新记录
+
+- 新增 macOS 14 起的通用版，包含 Apple 芯片和 Intel 架构。已在 macOS 27.3 的 M6 上验证通用版启动、两种架构的签名与最低系统版本，并切换到 macOS 15 所用的翻译调用方式验证主窗口和浮层。尚未在旧系统或 Intel 实机上验证。
+
+- 跨手动与实时刷新复用同一目标的识别结果。小范围变化只重扫包含上下文的相关行，画面不变时跳过重复识别和重绘。
+- 新增音乐制作、Blender、通用界面和自动匹配模式。支持专业词条筛选及批量导入与备份。
+- 加入内置混音面板、常见音频参数保护和插件窗口识别。按住 **⌥** 点击工具条刷新按钮可强制完整重识别。
+
+[下载 1.3 通用版](https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.3/PingYi-1.3-macOS14-Universal.zip) · [下载 1.3 M6 版](https://raw.githubusercontent.com/973388018/PingYi/main/releases/1.3/PingYi-1.3-macOS-M6.zip) · [保留的 1.2 版本](releases/1.2/)
 
 ## 1.2 更新记录
 

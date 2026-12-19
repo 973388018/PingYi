@@ -15,8 +15,9 @@ struct PreferencesView: View {
                         Divider()
                         row("原文语言","自动检测不准确时，可指定界面使用的语言。") { LanguageMenu(state:state) }
                         Divider()
-                        row(state.packName, "系统语言包用于翻译完整句子。内置术语可直接使用。") {
-                            if state.pack == .installed { Label("已下载",systemImage:"checkmark.circle.fill").foregroundStyle(.teal) }
+                        row(state.packName, Translator.systemSupported ? "系统语言包用于翻译完整句子。内置术语可直接使用。" : "macOS 14 使用本地词库，支持导入和自定义术语。") {
+                            if !Translator.systemSupported { Text("仅本地词库") }
+                            else if state.pack == .installed { Label("已下载",systemImage:"checkmark.circle.fill").foregroundStyle(.teal) }
                             else if state.pack == .unsupported { Text("系统暂不支持") }
                             else {
                                 Button(state.downloading ? "准备中…" : "下载语言包") { state.download() }
@@ -24,7 +25,7 @@ struct PreferencesView: View {
                             }
                         }
                         Divider()
-                        row("实时刷新间隔","每次识别完成后等待的时间。") {
+                        row("实时刷新间隔","按设定周期刷新，上一轮完成后再开始下一轮。") {
                             Picker("",selection:$state.delay) {
                                 ForEach([0.5,1,2,3,5,10],id:\.self) { d in Text("\(d.formatted()) 秒").tag(d) }
                             }.labelsHidden().frame(width:105)
@@ -85,6 +86,9 @@ struct HelpView: View {
             HStack {
                 Text("使用指南").pageTitle()
                 Spacer()
+                Button("试译混音面板") {
+                    state.process(image:DynamicsSample.image(),title:"混音面板",source:"en",vocabularyMode:.music)
+                }.buttonStyle(ActionStyle())
                 Button("试译示例界面") { state.process(image:Sample.image(),title:"示例界面",source:"en") }.buttonStyle(ActionStyle(primary:true))
             }
             ScrollView {
@@ -99,6 +103,7 @@ struct HelpView: View {
                     }.padding(.horizontal,18).padding(.vertical,5).card()
                     tip("首次使用","在偏好设置中允许屏幕录制，并下载对应语言包。未下载时仅使用术语库，无法翻译的文字保留原样。导入图片和剪贴板翻译无需屏幕录制权限。")
                     tip("翻译时操作原界面","直接点击译文所在位置即可操作原应用。拖动工具条左侧四个点可移动工具条。界面变化后点刷新，或点播放按钮开启实时翻译。点列表按钮结束翻译并查看原文对照。")
+                    tip("音乐制作与专业术语","在主页的术语模式选择「音乐制作」，可覆盖独立插件和截图。工具条刷新会复用没有变化的文字，按住 ⌥ 点击刷新可完整重新识别。")
                     tip("隐私与退出","识别使用本机视觉框架，翻译使用本机词典及系统翻译。图片不写入磁盘。关闭主窗口后仍可从菜单栏使用屏译，按 ⌘Q 完全退出。")
                 }.padding(3)
             }

@@ -150,3 +150,58 @@ struct Sample: View {
         return renderer.cgImage
     }
 }
+
+// An original test panel for hands-on OCR checks without a DAW or access to the desktop.
+struct DynamicsSample:View {
+    var threshold = "-18 dB"
+    private let mint = Color(hex:0x51dfc1)
+    private let violet = Color(hex:0xb7a0ff)
+    var body:some View {
+        VStack(spacing:21) {
+            HStack(spacing:10) {
+                Image(systemName:"waveform").font(.system(size:24,weight:.semibold)).foregroundStyle(mint)
+                Text("Compressor").font(.system(size:23,weight:.bold))
+                Spacer()
+                Circle().fill(mint).frame(width:8,height:8)
+                Text("Sidechain").font(.system(size:16,weight:.medium))
+            }
+            VStack(spacing:14) {
+                meter("Input",0.85,mint)
+                meter("Gain Reduction",0.43,violet)
+                meter("Output",0.72,mint)
+            }.padding(18).background(Color(hex:0x121822),in:RoundedRectangle(cornerRadius:12))
+            HStack(spacing:0) {
+                knob("Threshold",threshold,0.36)
+                knob("Ratio","4:1",0.62)
+                knob("Attack","20 ms",0.23)
+                knob("Release","120 ms",0.71)
+            }
+        }.padding(25).frame(width:555).foregroundStyle(.white).background(Color(hex:0x222934))
+    }
+    private func meter(_ name:String,_ value:CGFloat,_ tint:Color) -> some View {
+        HStack(spacing:13) {
+            Text(name).font(.system(size:15,weight:.medium)).frame(width:127,alignment:.leading)
+            GeometryReader { geo in
+                Capsule().fill(Color.white.opacity(0.11))
+                Capsule().fill(tint).frame(width:geo.size.width*value)
+            }.frame(height:6)
+        }
+    }
+    private func knob(_ name:String,_ value:String,_ amount:CGFloat) -> some View {
+        VStack(spacing:8) {
+            Text(name).font(.system(size:16,weight:.medium))
+            ZStack {
+                Circle().fill(Color(hex:0x303b4c)).padding(6)
+                Circle().trim(from:0,to:0.75).stroke(Color.white.opacity(0.12),lineWidth:4)
+                Circle().trim(from:0,to:0.75*amount).stroke(mint,style:StrokeStyle(lineWidth:4,lineCap:.round))
+                Capsule().fill(.white).frame(width:12,height:3).offset(x:17).rotationEffect(.degrees(270*amount))
+            }.frame(width:62,height:62).rotationEffect(.degrees(135))
+            Text(value).font(.system(size:15,weight:.medium,design:.monospaced)).foregroundStyle(mint)
+        }.frame(maxWidth:.infinity)
+    }
+    @MainActor static func image(threshold:String = "-18 dB") -> CGImage? {
+        let renderer = ImageRenderer(content:DynamicsSample(threshold:threshold))
+        renderer.scale = 2
+        return renderer.cgImage
+    }
+}

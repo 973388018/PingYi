@@ -52,6 +52,7 @@ final class CoreTests: XCTestCase {
     }
 
     @MainActor func testEnglishStaysAvailableOnMixedScreen() async throws {
+        guard #available(macOS 26.0, *) else { throw XCTSkip("macOS 15 uses the SwiftUI relay integration test") }
         let translator = Translator()
         guard await translator.status("en") == .installed else { throw XCTSkip("No English language pack") }
         let lines = ["Please select a project to continue.","デバイスを設定してください","⌘C","Save Changes","v1.2.3"]
@@ -65,12 +66,12 @@ final class CoreTests: XCTestCase {
     }
 
     func testVisibleBlenderTerms() {
-        let context = BlenderContext(surfaces:[
-            .init(bounds:CGRect(x:0,y:0,width:0.2,height:1),blender:false),
-            .init(bounds:CGRect(x:0,y:0,width:1,height:1),blender:true)
+        let context = ScreenContext(surfaces:[
+            .init(bounds:CGRect(x:0,y:0,width:0.2,height:1),domain:.general),
+            .init(bounds:CGRect(x:0,y:0,width:1,height:1),domain:.blender)
         ],terms:["object":"物体","transform":"变换","motion paths":"运动路径"])
-        XCTAssertFalse(context.contains(CGRect(x:0,y:0,width:0.1,height:0.1)))
-        XCTAssertTrue(context.contains(CGRect(x:0.4,y:0,width:0.1,height:0.1)))
+        XCTAssertFalse(context.domain(at:CGRect(x:0,y:0,width:0.1,height:0.1)) == .blender)
+        XCTAssertTrue(context.domain(at:CGRect(x:0.4,y:0,width:0.1,height:0.1)) == .blender)
         XCTAssertEqual(context.match("Object",custom:[:]),"物体")
         XCTAssertEqual(context.match("Object",custom:["object":"自定义物体"]),"自定义物体")
         XCTAssertEqual(context.match("v Transform",custom:[:]),"▾ 变换")
@@ -114,6 +115,7 @@ final class CoreTests: XCTestCase {
         bitmap.fill(CGRect(x:2490,y:10,width:50,height:25))
         let changed = try await session.scan(XCTUnwrap(bitmap.makeImage()),source:"en")
         XCTAssertEqual(changed.processed,1)
+        XCTAssertLessThan(changed.scannedPixels,first.scannedPixels/8)
         let reset = try await session.scan(image,source:"en")
         XCTAssertEqual(reset.processed,1)
         let languageChange = try await session.scan(image,source:"fr")
@@ -150,5 +152,118 @@ final class CoreTests: XCTestCase {
         let report = try await translator.translate([Fragment(text:"Settings",box:.zero)],choice:"en",glossary:[:])
         XCTAssertEqual(report.originalChoice,"en")
         XCTAssertEqual(report.output,"设置")
+    }
+    func testRefreshGate() {
+        var gate = RefreshGate()
+        XCTAssertTrue(gate.begin(.initial))
+        XCTAssertFalse(gate.begin(.automatic))
+        XCTAssertNil(gate.finish())
+        XCTAssertTrue(gate.begin(.automatic))
+        for _ in 0...100 { XCTAssertFalse(gate.begin(.manual)) }
+        XCTAssertFalse(gate.begin(.full))
+        XCTAssertFalse(gate.begin(.manual))
+        XCTAssertEqual(gate.finish(),.full)
+        XCTAssertTrue(gate.begin(.full))
+        XCTAssertNil(gate.finish())
+        XCTAssertEqual(RefreshGate.wait(interval:2,elapsed:0.55),1.45,accuracy:0.001)
+        XCTAssertGreaterThan(RefreshGate.wait(interval:0.5,elapsed:1),0)
+    }
+
+    func testDAWAndPluginDetection() {
+        for app in ["Logic Pro","GarageBand","Ableton Live 12 Suite","FL Studio 2025","Cubase 14",
+            "Studio One 7","Pro Tools","REAPER","Bitwig Studio","FabFilter Pro-Q 4","Waves",
+            "Kontakt 8","Serum 2","iZotope Ozone 12","MainStage"] {
+            XCTAssertEqual(VocabularyMode.application(name:app,identifier:""),.music,app)
+        }
+        XCTAssertEqual(VocabularyMode.application(name:"库乐队",identifier:"com.apple.garageband10"),.music)
+        XCTAssertEqual(VocabularyMode.application(name:"Music",identifier:"com.apple.Music"),.general)
+        XCTAssertEqual(VocabularyMode.application(name:"Blender",identifier:"org.blenderfoundation.blender"),.blender)
+        func infer(_ words:[String]) -> VocabularyMode {
+            VocabularyMode.infer(words.map { Fragment(text:$0,box:.zero) })
+        }
+        XCTAssertEqual(infer(["Attack","Release","Threshold"]),.music)
+        XCTAssertEqual(infer(["Piano Roll","Edit"]),.music)
+        XCTAssertEqual(infer(["Geometry Nodes","Object Mode"]),.blender)
+        XCTAssertEqual(infer(["Send","Send","Send","Release Notes"]),.general)
+    }
+
+    func testSpecialistDictionaries() {
+        XCTAssertEqual(MusicVocabulary.entries.count,MusicVocabulary.terms.count)
+        XCTAssertEqual(BlenderVocabulary.entries.count,BlenderVocabulary.terms.count)
+        XCTAssertGreaterThan(MusicVocabulary.terms.count,1000)
+        for item in MusicVocabulary.entries {
+            XCTAssertEqual(MusicVocabulary.match(item.source,custom:[:]),item.target,item.source)
+        }
+        let blender = ScreenContext.entire(.blender)
+        XCTAssertEqual(blender.match("Principled BSDF",custom:[:]),"原理化 BSDF")
+        XCTAssertEqual(blender.match("Geometry Nodes",custom:["geometry nodes":"我的节点"]),"我的节点")
+        XCTAssertEqual(MusicVocabulary.match("  SideChain  ",custom:["sidechain":"旁链"]),"旁链")
+        XCTAssertEqual(MusicVocabulary.match("  Gain   Reduction ",custom:[:]),"增益衰减")
+    }
+
+    func testMusicParametersAndValues() {
+        for value in ["C#3","Db4","F♯2","Amaj7","C-1","3/4","4:1","1/16","-18 dB","−3.5 dBTP",
+            "44.1 kHz","48kHz","120 BPM","-14 LUFS","−∞ dB","20 ms","MIDI","VST3","LFO","AAX","50%","0.2 s"] {
+            XCTAssertEqual(MusicVocabulary.match(value,custom:[:]),value,value)
+        }
+        XCTAssertEqual(MusicVocabulary.match("Threshold: -18 dB",custom:[:]),"阈值： -18 dB")
+        XCTAssertEqual(MusicVocabulary.match("Attack 20 ms Release 120 ms",custom:[:]),"起音 20 ms 释放 120 ms")
+        XCTAssertEqual(MusicVocabulary.match("Audio Track 1",custom:[:]),"音频轨 1")
+        let left = MusicVocabulary.removingIndicator(Fragment(text:"• Sidechain",box:CGRect(x:0,y:0,width:0.4,height:0.1)))
+        XCTAssertEqual(left.text,"Sidechain")
+        XCTAssertGreaterThan(left.box.minX,0)
+        XCTAssertEqual(left.box.maxX,0.4,accuracy:0.001)
+    }
+
+    @MainActor func testMixedScreenTerminology() async throws {
+        let context = ScreenContext(surfaces:[
+            .init(bounds:CGRect(x:0,y:0,width:0.25,height:1),domain:.general),
+            .init(bounds:CGRect(x:0,y:0,width:0.5,height:1),domain:.music),
+            .init(bounds:CGRect(x:0,y:0,width:1,height:1),domain:.blender)
+        ],terms:[:])
+        let input = [0.1,0.3,0.7].map { Fragment(text:"Scale",box:CGRect(x:$0,y:0.3,width:0.1,height:0.02)) }
+        let report = try await Translator().translate(input,choice:"en",glossary:[:],context:context,localOnly:true)
+        XCTAssertNotEqual(report.lines[0].output,"音阶")
+        XCTAssertEqual(report.lines[1].output,"音阶")
+        XCTAssertEqual(report.lines[2].output,"缩放")
+        let customized = try await Translator().translate(input,choice:"en",glossary:["scale":"自定义"],context:context,localOnly:true)
+        XCTAssertEqual(customized.lines.map(\.output),Array(repeating:"自定义",count:3))
+    }
+
+    func testGlossaryRoundTripAndConflictHandling() throws {
+        let csv = "\u{feff}source,target\r\n\"Track, A\",\"音轨 \"\"A\"\"\"\r\nGain,增益\r\nGAIN,第二条\r\nbad\r\n,empty"
+        let batch = try GlossaryImport(data:Data(csv.utf8),ext:"CSV")
+        XCTAssertEqual(batch.terms,["track, a":"音轨 \"A\"","gain":"增益"])
+        XCTAssertEqual(batch.skipped,3)
+        XCTAssertEqual(batch.merged(with:["gain":"原译"],replace:false)["gain"],"原译")
+        XCTAssertEqual(batch.merged(with:["gain":"原译"],replace:true)["gain"],"增益")
+        let tsv = try GlossaryImport(data:Data("原文\t译文\nSidechain\t侧链".utf8),ext:"tsv")
+        XCTAssertEqual(tsv.terms,["sidechain":"侧链"])
+        let backup = try GlossaryImport.export(batch.terms)
+        XCTAssertEqual(try GlossaryImport(data:backup,ext:"json").terms,batch.terms)
+        XCTAssertThrowsError(try GlossaryImport(data:Data("x,y,z\n\"bad,y".utf8),ext:"csv"))
+        XCTAssertThrowsError(try GlossaryImport(data:Data("[]".utf8),ext:"json"))
+    }
+
+    @MainActor func testPartialOCRAndFullRefresh() async throws {
+        let session = OCR.Session()
+        let initial = try XCTUnwrap(DynamicsSample.image())
+        let moved = try XCTUnwrap(DynamicsSample.image(threshold:"-32 dB"))
+        let first = try await session.scan(initial,source:"en")
+        let start = ProcessInfo.processInfo.systemUptime
+        let partial = try await session.scan(moved,source:"en")
+        let elapsed = ProcessInfo.processInfo.systemUptime-start
+        XCTAssertLessThan(partial.scannedPixels,first.scannedPixels/2)
+        let staticFrame = try await session.scan(moved,source:"en")
+        XCTAssertEqual(staticFrame.scannedPixels,0)
+        let full = try await session.scan(moved,source:"en",force:true)
+        XCTAssertEqual(full.scannedPixels,first.scannedPixels)
+        for result in [partial,full] {
+            XCTAssertTrue(result.lines.contains { $0.text.contains("32") })
+            XCTAssertFalse(result.lines.contains { $0.text.contains("18") })
+            XCTAssertTrue(result.lines.contains { $0.text.contains("Compressor") })
+            XCTAssertEqual(result.lines.filter { $0.text == "Attack" }.count,1)
+        }
+        print("Parameter change",partial.scannedPixels,"of",first.scannedPixels,"pixels",Int(elapsed*1000),"ms")
     }
 }

@@ -71,9 +71,19 @@ struct RootView: View {
         .environment(\.colorScheme,.light)
         .environment(\.locale,Locale(identifier:"zh-Hans"))
         .ignoresSafeArea()
-        .translationTask(state.configuration) { session in
-            do { try await session.prepareTranslation(); state.finishDownload(nil) }
-            catch { state.finishDownload(error) }
+        .background {
+            if #available(macOS 15.0, *) {
+                if let code = state.downloadCode {
+                    Color.clear.frame(width:1,height:1)
+                        .translationTask(source:.init(identifier:code),target:Translator.chinese) { session in
+                            do { try await session.prepareTranslation(); state.finishDownload(nil) }
+                            catch { state.finishDownload(error) }
+                        }.id(code)
+                }
+                if Translator.useRelay && !state.active {
+                    TranslationHost(relay:state.translator.relay)
+                }
+            }
         }
         .dropDestination(for:URL.self) { urls,_ in
             guard let url = urls.first, url.isFileURL else { return false }
@@ -99,7 +109,7 @@ struct RootView: View {
                     else { state.show(.settings) }
                 } label: {
                     status("character.book.closed",state.packName,
-                           state.downloading ? "下载中" : state.pack == .installed ? "就绪" : state.pack == .supported ? "下载" : "查看",
+                           !Translator.systemSupported ? "仅词库" : state.downloading ? "下载中" : state.pack == .installed ? "就绪" : state.pack == .supported ? "下载" : "查看",
                            state.pack == .installed)
                 }.disabled(state.downloading)
             }.buttonStyle(.plain).padding(.horizontal,10).padding(.bottom,13)
@@ -180,7 +190,18 @@ struct HomeView: View {
             LanguageMenu(state:state)
             Image(systemName:"arrow.right").font(.system(size:14,weight:.medium)).foregroundStyle(Color.subtle)
             Text("简体中文").font(.system(size:14,weight:.medium))
-            Spacer()
+            Spacer(minLength:0)
+            Menu {
+                Picker("术语模式",selection:$state.vocabulary) {
+                    ForEach(VocabularyMode.allCases,id:\.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }.pickerStyle(.inline).labelsHidden()
+            } label: {
+                Label(state.vocabulary.rawValue,systemImage:state.vocabulary == .music ? "waveform":"book.closed")
+                    .font(.system(size:13,weight:.medium))
+            }.menuStyle(.borderlessButton).fixedSize()
+                .help("术语模式会用于屏幕、图片和剪贴板。未识别的插件可手动选择音乐制作。")
             Rectangle().fill(Color.rule).frame(width:1,height:24)
             Image(systemName:"arrow.triangle.2.circlepath").font(.system(size:15,weight:.medium)).foregroundStyle(state.live ? Color.accent : Color.secondaryInk)
             Text("实时翻译").font(.system(size:14,weight:.medium))

@@ -34,31 +34,50 @@ struct CaptureFrame {
     let frame: CGRect
     let target: Target
 
-    @MainActor func blenderContext(content:SCShareableContent) async -> BlenderContext {
-        let apps = content.applications.filter { $0.bundleIdentifier == BlenderContext.identifier }
-        guard !apps.isEmpty else { return .empty }
-        var surfaces = [BlenderContext.Surface]()
+    @MainActor func screenContext(content:SCShareableContent,mode:VocabularyMode) async -> ScreenContext {
+        if mode == .general || mode == .music { return .entire(mode) }
+        if mode == .blender { return await Self.blenderContext() }
+        var domains = [pid_t:VocabularyMode]()
+        for app in content.applications {
+            let domain = VocabularyMode.application(name:app.applicationName,identifier:app.bundleIdentifier)
+            if domain != .general { domains[app.processID] = domain }
+        }
+        guard !domains.isEmpty else { return .empty }
+        var surfaces = [ScreenContext.Surface]()
         var blenderPID:pid_t?
-        let ids = Set(apps.map(\.processID))
         switch target {
         case .window(let id):
-            guard let pid = content.windows.first(where:{ $0.windowID == id })?.owningApplication?.processID, ids.contains(pid) else { return .empty }
-            blenderPID = pid
-            surfaces = [.init(bounds:CGRect(x:0,y:0,width:1,height:1),blender:true)]
+            guard let pid = content.windows.first(where:{ $0.windowID == id })?.owningApplication?.processID,
+                  let domain = domains[pid] else { return .empty }
+            if domain == .blender { blenderPID = pid }
+            surfaces = [.init(bounds:CGRect(x:0,y:0,width:1,height:1),domain:domain)]
         case .region,.display:
             for window in Capture.windows() where window.frame.intersects(frame) {
+                #if DEBUG
+                // The diagnostic content filter includes only its isolated test window.
+                if let fixture = Capture.fixture, window.id != fixture.windowID { continue }
+                #endif
                 let local = Coordinates.local(window.frame.intersection(frame),in:frame)
                 let box = CGRect(x:local.minX/frame.width,y:local.minY/frame.height,
                                  width:local.width/frame.width,height:local.height/frame.height)
-                let blender = ids.contains(window.pid)
-                surfaces.append(.init(bounds:box,blender:blender))
-                if blender { blenderPID = window.pid }
+                let domain = domains[window.pid] ?? .general
+                surfaces.append(.init(bounds:box,domain:domain))
+                if domain == .blender { blenderPID = window.pid }
                 if box.contains(CGRect(x:0,y:0,width:1,height:1)) { break }
             }
+            if !surfaces.contains(where:{ $0.domain != .general }) { return .empty }
         }
-        guard let blenderPID,let url = NSRunningApplication(processIdentifier:blenderPID)?.bundleURL else { return .empty }
+        guard let blenderPID,let url = NSRunningApplication(processIdentifier:blenderPID)?.bundleURL else {
+            return ScreenContext(surfaces:surfaces,terms:[:])
+        }
         let terms = await BlenderCatalog.shared.terms(at:url)
-        return BlenderContext(surfaces:surfaces,terms:terms)
+        return ScreenContext(surfaces:surfaces,terms:terms)
+    }
+
+    @MainActor static func blenderContext() async -> ScreenContext {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"org.blenderfoundation.blender")
+            else { return .entire(.blender) }
+        return .entire(.blender,terms:await BlenderCatalog.shared.terms(at:url))
     }
 }
 
@@ -97,14 +116,17 @@ enum Capture {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String:Any]],
               let height = NSScreen.screens.first?.frame.height else { return [] }
         return list.compactMap { info in
-            guard let level = info[kCGWindowLayer as String] as? Int, level == 0,
+            let owner = info[kCGWindowOwnerName as String] as? String ?? "窗口"
+            guard let level = info[kCGWindowLayer as String] as? Int,
+                  level == 0 || (level > 0 && level < NSWindow.Level.statusBar.rawValue &&
+                                 VocabularyMode.application(name:owner,identifier:"") == .music),
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
                   let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
                   let dict = info[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation:dict),
                   bounds.width > 8, bounds.height > 8,
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { return nil }
-            return WindowInfo(id:id, title:info[kCGWindowOwnerName as String] as? String ?? "窗口", pid:pid,
+            return WindowInfo(id:id, title:owner, pid:pid,
                               frame:Coordinates.flip(bounds, height:height))
         }
     }
@@ -138,7 +160,11 @@ enum Capture {
             }
             #if DEBUG
             // Exercise display/region sampling without capturing the user's desktop.
-            if let fixture { filter = SCContentFilter(display:display,including:[fixture]); filter.includeMenuBar = false }
+            if let fixture {
+                guard #available(macOS 14.2, *) else { throw CaptureError("Isolated display tests require macOS 14.2") }
+                filter = SCContentFilter(display:display,including:[fixture])
+                filter.includeMenuBar = false
+            }
             #endif
             if case .region(_, let area) = target {
                 frame = area.intersection(screen.frame)

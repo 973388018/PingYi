@@ -34,14 +34,19 @@ private final class Raster: @unchecked Sendable {
         pixels = UnsafeRawPointer(base)
     }
 
-    func matches(_ other:Raster,in rect:CGRect) -> Bool {
-        guard w == other.w && h == other.h else { return false }
+    // Compare every pixel, stopping at the first difference from each end.
+    // Coordinates here use the same top-left origin as Fragment.box.
+    func changedRows(from old:Raster,in rect:CGRect) -> CGRect? {
         let offset = Int(rect.minX)*4, length = Int(rect.width)*4
-        for y in Int(rect.minY)..<Int(rect.maxY) {
-            let pos = y*stride+offset
-            if memcmp(pixels+pos,other.pixels+pos,length) != 0 { return false }
+        func equal(_ y:Int) -> Bool {
+            let pos = y*stride + offset
+            return memcmp(pixels+pos,old.pixels+pos,length) == 0
         }
-        return true
+        var top = Int(rect.minY), bottom = Int(rect.maxY)
+        while top < bottom && equal(top) { top += 1 }
+        if top == bottom { return nil }
+        while bottom > top+1 && equal(bottom-1) { bottom -= 1 }
+        return CGRect(x:rect.minX,y:CGFloat(top),width:rect.width,height:CGFloat(bottom-top))
     }
 
     func copy(_ rect:CGRect) throws -> CGImage {
@@ -61,6 +66,7 @@ enum OCR {
         let lines:[Fragment]
         let processed:Int
         let total:Int
+        let scannedPixels:Int
     }
 
     static func read(_ image:CGImage,source:String) async throws -> [Fragment] {
@@ -74,6 +80,12 @@ enum OCR {
         private var lastSource = ""
         private var chunks = [[Fragment]]()
         private var merged = [Fragment]()
+        private struct Job {
+            let index:Int
+            let area:CGRect
+            let replace:CGRect
+            let retained:[Fragment]
+        }
         private let lanes:Int
         private let useANE:Bool
         private let fast:Bool
@@ -83,34 +95,61 @@ enum OCR {
             self.useANE = useANE
         }
 
-        func scan(_ image:CGImage,source:String) async throws -> Result {
+        func scan(_ image:CGImage,source:String,force:Bool = false) async throws -> Result {
             try Task.checkCancellation()
             let raster = try Raster(image)
             let width = raster.w, height = raster.h
             let rects = OCR.regions(width:width,height:height)
-            let reuse = lastSource == source && rects.count == chunks.count
+            let reuse = !force && lastSource == source && rects.count == chunks.count &&
+                previous?.w == width && previous?.h == height
             var updated = reuse ? chunks : [[Fragment]](repeating:[],count:rects.count)
-            let dirty = rects.indices.filter { !reuse || previous?.matches(raster,in:rects[$0]) != true }
-            guard !dirty.isEmpty else { return Result(lines:merged,processed:0,total:rects.count) }
+            var dirty = [Job]()
+            for (i,tile) in rects.enumerated() {
+                if reuse,let previous {
+                    guard let rows = raster.changedRows(from:previous,in:tile) else { continue }
+                    // A clock, meter readout or short menu need not invalidate an entire 5K
+                    // tile. Keep full line width and context above/below for Vision.
+                    let affected = rows.insetBy(dx:0,dy:-6).intersection(tile)
+                    let normalized = CGRect(x:0,y:affected.minY/CGFloat(height),width:1,
+                                            height:affected.height/CGFloat(height))
+                    let retained = updated[i].filter { !$0.box.intersects(normalized) }
+                    var band = affected
+                    for item in updated[i] where item.box.intersects(normalized) {
+                        band = band.union(CGRect(x:tile.minX,y:item.box.minY*CGFloat(height),
+                            width:tile.width,height:item.box.height*CGFloat(height)))
+                    }
+                    band = band.insetBy(dx:0,dy:-160).integral.intersection(tile)
+                    if band.height < tile.height*0.65 {
+                        dirty.append(Job(index:i,area:band,replace:normalized,retained:retained))
+                        continue
+                    }
+                }
+                dirty.append(Job(index:i,area:tile,replace:CGRect(x:0,y:0,width:1,height:1),retained:[]))
+            }
+            guard !dirty.isEmpty else { return Result(lines:merged,processed:0,total:rects.count,scannedPixels:0) }
             let quick = fast
             let ane = useANE && !quick
             try await withThrowingTaskGroup(of:(Int,[Fragment]).self) { group in
                 var queue = dirty.makeIterator()
-                func enqueue(_ index:Int) {
-                    let area = rects[index]
+                func enqueue(_ job:Job) {
+                    let area = job.area
                     group.addTask {
                         try Task.checkCancellation()
                         return try autoreleasepool {
                             let tile = try raster.copy(area)
                             let parts = try recognize(tile,source:source,ane:ane,fast:quick)
-                            return (index,parts.map { part in
+                            let fresh:[Fragment] = parts.compactMap { part in
                                 let b = part.box
                                 let full = CGRect(x:(area.minX+b.minX*area.width)/CGFloat(width),
                                                   y:(area.minY+b.minY*area.height)/CGFloat(height),
                                                   width:b.width*area.width/CGFloat(width),
                                                   height:b.height*area.height/CGFloat(height))
-                                return Fragment(text:part.text,box:full)
-                            })
+                                return full.intersects(job.replace) ? Fragment(text:part.text,box:full) : nil
+                            }
+                            if job.retained.isEmpty { return (job.index,fresh) }
+                            let above = job.retained.filter { $0.box.maxY <= job.replace.minY }
+                            let below = job.retained.filter { $0.box.minY >= job.replace.maxY }
+                            return (job.index,above+fresh+below)
                         }
                     }
                 }
@@ -126,7 +165,8 @@ enum OCR {
             lastSource = source
             chunks = updated
             merged = OCR.combine(updated,height:height)
-            return Result(lines:merged,processed:dirty.count,total:rects.count)
+            return Result(lines:merged,processed:dirty.count,total:rects.count,
+                          scannedPixels:dirty.reduce(0) { $0 + Int($1.area.width*$1.area.height) })
         }
     }
 

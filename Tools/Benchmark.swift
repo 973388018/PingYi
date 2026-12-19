@@ -8,7 +8,7 @@ import AppKit
         let img = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(u as CFURL,nil)!,0,nil)!
         let path = URL(fileURLWithPath:"/Applications/Blender.app")
         let terms = await BlenderCatalog.shared.terms(at:path)
-        let context = BlenderContext(surfaces:[.init(bounds:CGRect(x:0,y:0,width:1,height:1),blender:true)],terms:terms)
+        let context = ScreenContext.entire(.blender,terms:terms)
         print("M6",Chip.m6,"Frame",img.width,img.height,"Blender terms",terms.count)
         let translator = Translator()
         for (workers,src,useANE) in [(1,"auto",false),(1,"auto",false),(2,"auto",true),(3,"auto",true),(2,"en",true),(3,"en",true),(4,"en",true),(1,"en",true),(3,"en",true),(3,"auto",true)] {

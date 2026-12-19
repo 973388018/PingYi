@@ -1,25 +1,23 @@
 import Foundation
 
-/// A Blender window can share a display with other applications. Only use its
-/// terminology for text whose centre is on the visible part of that window.
-struct BlenderContext {
+/// Window order matters when a DAW, a Blender panel and other apps overlap.
+struct ScreenContext {
     struct Surface:Equatable {
         let bounds: CGRect
-        let blender: Bool
+        let domain: VocabularyMode
     }
-    static let identifier = "org.blenderfoundation.blender"
     let surfaces: [Surface]
     let terms: [String:String]
-    var isBlender: Bool { surfaces.contains(where: \.blender) }
-    var fillsTarget: Bool {
-        guard let first = surfaces.first else { return false }
-        return first.blender && first.bounds.width*first.bounds.height > 0.7
-    }
-    static let empty = BlenderContext(surfaces:[],terms:[:])
+    var isBlender: Bool { surfaces.contains { $0.domain == .blender } }
+    static let empty = ScreenContext(surfaces:[],terms:[:])
 
-    func contains(_ box: CGRect) -> Bool {
+    static func entire(_ mode:VocabularyMode, terms:[String:String] = [:]) -> Self {
+        .init(surfaces:[Surface(bounds:CGRect(x:0,y:0,width:1,height:1),domain:mode)],terms:terms)
+    }
+
+    func domain(at box:CGRect) -> VocabularyMode {
         let p = CGPoint(x:box.midX,y:box.midY)
-        return surfaces.first { $0.bounds.contains(p) }?.blender == true
+        return surfaces.first { $0.bounds.contains(p) }?.domain ?? .general
     }
 
     func match(_ label:String,custom:[String:String]) -> String? {
@@ -32,7 +30,7 @@ struct BlenderContext {
         if key == "to file" { return custom["file"] ?? terms["file"] ?? "文件" }
         if key == "coptions" { return "选项" }
         if key == "add" { return "添加" }
-        if let value = terms[key] { return value }
+        if let value = terms[key] ?? BlenderVocabulary.terms[key] { return value }
 
         // Blender draws disclosure triangles, icons and counters next to its text.
         // Normalize these before trying to split a row into adjacent commands.
@@ -54,7 +52,7 @@ struct BlenderContext {
             }
         }
         let text = tokens.joined(separator:" ")
-        if let matched = Lexicon.match(text,custom:custom,domain:terms) {
+        if let matched = Lexicon.match(text,custom:custom,domain:terms,fallback:BlenderVocabulary.terms) {
             return prefix+matched+suffix
         }
         // Unknown, very short runs on a Blender toolbar tend to be icons,

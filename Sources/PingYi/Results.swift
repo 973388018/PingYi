@@ -67,71 +67,6 @@ struct HistoryView: View {
     }
 }
 
-struct GlossaryView: View {
-    @ObservedObject var state:AppState
-    @State private var key = ""
-    @State private var value = ""
-    @State private var query = ""
-    private var custom:[String] { state.glossary.keys.sorted().filter { matches($0,state.glossary[$0]) } }
-    private var builtin:[String] {
-        Lexicon.builtin.keys.filter { state.glossary[$0] == nil && matches($0,Lexicon.builtin[$0]) }.sorted()
-    }
-    private func matches(_ k:String,_ v:String?) -> Bool {
-        query.isEmpty || k.localizedCaseInsensitiveContains(query) || v?.localizedCaseInsensitiveContains(query) == true
-    }
-    var body: some View {
-        VStack(alignment:.leading,spacing:17) {
-            HStack {
-                Text("术语库").pageTitle()
-                Spacer()
-                Text("内置 \(Lexicon.builtin.count) 条   ·   自定义 \(state.glossary.count) 条").foregroundStyle(Color.secondaryInk)
-            }
-            Text("优先按自定义术语匹配整条识别结果，忽略英文大小写。点击任意词条可修改译法。")
-                .foregroundStyle(Color.secondaryInk)
-            HStack(spacing:12) {
-                TextField("原文，如 Export",text:$key)
-                Image(systemName:"arrow.right").foregroundStyle(Color.subtle)
-                TextField("中文译文",text:$value).onSubmit { save() }
-                Button(state.glossary[Lexicon.key(key)] == nil ? "添加术语":"更新术语") { save() }
-                    .buttonStyle(ActionStyle(primary:true)).disabled(!canSave)
-            }.textFieldStyle(.roundedBorder).controlSize(.large).padding(17).card()
-            HStack {
-                Image(systemName:"magnifyingglass").foregroundStyle(Color.subtle)
-                TextField("搜索术语",text:$query).textFieldStyle(.plain)
-            }.padding(12).card(radius:10)
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:0) {
-                    ForEach(custom,id:\.self) { row($0,state.glossary[$0] ?? "",true) }
-                    ForEach(builtin,id:\.self) { row($0,Lexicon.builtin[$0] ?? "",false) }
-                }.padding(.horizontal,18)
-            }.frame(maxWidth:.infinity,maxHeight:.infinity).card()
-        }
-    }
-    var canSave: Bool { !Lexicon.key(key).isEmpty && !value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
-    func save() {
-        guard canSave else { return }
-        state.glossary[Lexicon.key(key)] = value.trimmingCharacters(in:.whitespacesAndNewlines)
-        key = ""; value = ""; query = ""
-        state.toast("术语已保存")
-    }
-    func row(_ term:String,_ target:String,_ isCustom:Bool) -> some View {
-        VStack(spacing:0) {
-            HStack(spacing:14) {
-                Button { key = term; value = target } label: {
-                    HStack {
-                        Text(term).frame(maxWidth:.infinity,alignment:.leading)
-                        Text(target).frame(maxWidth:.infinity,alignment:.leading)
-                        Text(isCustom ? "自定义":"内置").font(.caption).foregroundStyle(isCustom ? Color.accent:Color.subtle)
-                    }.lineLimit(1).contentShape(Rectangle())
-                }
-                if isCustom { Button { state.glossary.removeValue(forKey:term) } label: { Image(systemName:"trash") }.help("删除自定义术语") }
-                else { Color.clear.frame(width:14,height:1) }
-            }.buttonStyle(.plain).frame(height:41)
-            Divider()
-        }
-    }
-}
-
 struct PreviewCanvas:NSViewRepresentable {
     let image: CGImage
     let report:Report
@@ -181,7 +116,7 @@ struct DetailView: View {
                     if state.pack == .supported {
                         Button("下载语言包") { state.download(item.report.source) }.buttonStyle(.plain)
                             .foregroundStyle(Color.accent).disabled(state.downloading)
-                    } else {
+                    } else if Translator.systemSupported {
                         Button("重新翻译") {
                             state.process(image:state.preview,text:item.report.lines.map(\.text).joined(separator:"\n"),title:item.title,source:item.report.originalChoice)
                         }.buttonStyle(.plain).foregroundStyle(Color.accent)

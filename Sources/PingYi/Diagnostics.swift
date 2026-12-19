@@ -21,6 +21,7 @@ enum Diagnostics {
                 try rep.representation(using:.png,properties:[:])!.write(to:destination.appendingPathComponent(name+".png"))
             }
             try await save("home")
+            try await verifyRelay(state:state,overlay:false)
             print("Permission:",state.permitted,"Unavailable shortcuts:",state.shortcutFailures,"Terms:",Lexicon.builtin.count)
             let image = Sample.image()!
             try NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])!
@@ -37,6 +38,22 @@ enum Diagnostics {
                 guard NSBitmapImageRep(data:rendered)?.pixelsWide == image.width else { throw CaptureError("PNG width changed") }
                 guard item.report.count >= 5 else { throw CaptureError("OCR test failed") }
             } else { throw CaptureError("No result") }
+            guard let music = DynamicsSample.image() else { throw CaptureError("Audio sample missing") }
+            state.process(image:music,title:"混音面板",source:"en")
+            for _ in 0..<900 where state.busy { try await Task.sleep(for:.milliseconds(100)) }
+            guard let audio = state.detail?.report else { throw CaptureError("Audio preview missing") }
+            let local = try await state.translator.translate(audio.lines.map { Fragment(text:$0.text,box:$0.box) },
+                choice:"en",glossary:[:],context:.entire(.music),localOnly:true)
+            guard local.count >= 9 else { throw CaptureError("Missing offline audio labels") }
+            print("Music sample",audio.lines.map { $0.text+" → "+$0.output })
+            try NSBitmapImageRep(cgImage:music).representation(using:.png,properties:[:])!
+                .write(to:destination.appendingPathComponent("music-original.png"))
+            try LabelCanvas.renderPNG(music,lines:audio.lines,style:state.style)
+                .write(to:destination.appendingPathComponent("music-translated.png"))
+            try await save("music")
+            guard ["压缩器","侧链","阈值","压缩比","起音","释放","增益衰减","-18 dB","4:1","20 ms","120 ms"].allSatisfy({ audio.output.contains($0) }) else {
+                throw CaptureError("Music glossary was not applied")
+            }
             state.detail = nil
             for page in [Page.settings,.glossary,.help,.history] {
                 state.page = page
@@ -51,6 +68,17 @@ enum Diagnostics {
             exit(1)
         }
         NSApp.terminate(nil)
+    }
+
+    static func verifyRelay(state:AppState,overlay:Bool) async throws {
+        guard Translator.useRelay, await state.translator.status("en") == .installed else { return }
+        let example = overlay ? "Set the tempo before you start recording." : "Please choose the next audio recording."
+        let result = try await state.translator.translate([Fragment(text:example,box:.zero)],choice:"en",glossary:[:])
+        guard result.count == 1, result.warning == nil else {
+            throw CaptureError("Translation task did not respond. "+(result.warning ?? ""))
+        }
+        print("Translation relay passed",overlay ? "overlay" : "main window",result.output)
+        fflush(stdout)
     }
 
     static func checkBlender(pid:pid_t,state:AppState,destination:URL) async throws {
@@ -100,6 +128,7 @@ enum Diagnostics {
         // Capture the same test scene twice. Only the second pass includes the label layer.
         for (name, windows) in [("blender-original",[fixture]), ("blender",[fixture,overlay])] {
             let filter = SCContentFilter(display:display,including:windows)
+            guard #available(macOS 14.2, *) else { throw CaptureError("Isolated display tests require macOS 14.2") }
             filter.includeMenuBar = false
             let config = SCStreamConfiguration()
             config.sourceRect = CGRect(origin:.zero,size:screen.frame.size)
@@ -114,8 +143,31 @@ enum Diagnostics {
         guard let bar = NSApp.windows.first(where: { $0 is NSPanel && $0.isVisible && $0.frame.width == 420 }),
               bar.frame.maxY < screen.visibleFrame.maxY-120 else { throw CaptureError("Blender menus obscured") }
         guard !report.lines.contains(where: { $0.didTranslate && ["lor","Jih"].contains($0.text) }) else { throw CaptureError("Icon treated as text") }
+        var refreshMisses = [String]()
+        for round in 1...5 {
+            let began = ProcessInfo.processInfo.systemUptime
+            state.refresh()
+            for _ in 0..<3000 where state.busy { try await Task.sleep(for:.milliseconds(5)) }
+            guard state.active, !state.busy, let current = state.latest, layer.isVisible else {
+                throw CaptureError("Manual refresh lost Blender labels")
+            }
+            refreshMisses += required.filter { !current.output.contains($0) }
+            print("Manual refresh",round,Int((ProcessInfo.processInfo.systemUptime-began)*1000),"ms",current.count,"labels",state.scannedTiles,"tiles")
+            fflush(stdout)
+        }
+        print("Refresh missing",refreshMisses)
+        let pass = state.refreshCount
+        state.refresh()
+        state.refresh(force:true)
+        state.refresh()
+        for _ in 0..<3000 where state.busy { try await Task.sleep(for:.milliseconds(5)) }
+        guard state.refreshCount == pass+2, state.scannedTiles > 0, !state.busy,
+              let latest = state.latest,required.allSatisfy({ latest.output.contains($0) }) else {
+            throw CaptureError("Coalesced full refresh failed")
+        }
+        print("Refresh coalescing and forced scan passed",state.scannedTiles,"tiles")
         state.stop(restore:false)
-        guard missed.isEmpty && report.count > 40 else { throw CaptureError("Blender translation coverage failed") }
+        guard missed.isEmpty && report.count > 40 && refreshMisses.isEmpty else { throw CaptureError("Blender translation coverage failed") }
     }
 
     static func verifyScreenModes(pid:pid_t,state:AppState) async throws {
@@ -162,13 +214,14 @@ enum Diagnostics {
                       let view = strip.contentView, let rep = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { throw CaptureError("Missing control strip") }
                 view.cacheDisplay(in:view.bounds,to:rep)
                 try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:".build/screens/strip.png"))
-                let firstDate = state.history.first?.date
+                try await verifyRelay(state:state,overlay:true)
+                let beforeLive = state.refreshCount
                 let firstCount = state.history.count
                 state.switchLive()
                 try await Task.sleep(for:.seconds(1.5))
                 state.switchLive()
                 guard state.latest?.count == result.count, state.history.count == firstCount,
-                      !state.keepHistory || state.history.first?.date != firstDate else { throw CaptureError("Live mode failed") }
+                      state.refreshCount > beforeLive, state.scannedTiles == 0 else { throw CaptureError("Live mode failed") }
                 print("Live refresh and session grouping passed")
                 DistributedNotificationCenter.default().postNotificationName(
                     Notification.Name("PingYiFixture.resize"),object:String(pid),userInfo:nil,deliverImmediately:true)

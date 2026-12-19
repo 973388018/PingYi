@@ -23,7 +23,21 @@ func draw(_ w: Int) -> Data {
         rgb(bottom).setFill()
         p.fill()
         NSGraphicsContext.restoreGraphicsState()
-        NSGradient(starting: rgb(top), ending: rgb(bottom))!.draw(in:p,angle:-65)
+        // Use deterministic colour stops so the Retina icon also compresses
+        // well at 1024 px, without per-pixel dithering in the large flat areas.
+        NSGraphicsContext.saveGraphicsState()
+        p.addClip()
+        c.cgContext.setShouldAntialias(false)
+        let start = rgb(top), end = rgb(bottom)
+        let step = CGFloat(1024) / CGFloat(w)
+        for row in 0..<w {
+            let y = step * CGFloat(row)
+            if y+step < rect.minY || y > rect.maxY { continue }
+            let t = max(0,min(1,(y-rect.minY)/rect.height))
+            end.blended(withFraction:t,of:start)!.setFill()
+            NSRect(x:0,y:y,width:1024,height:step).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
         NSColor.white.withAlphaComponent(0.32).setStroke()
         p.lineWidth = 4
         p.stroke()

@@ -23,6 +23,42 @@ struct Record: Identifiable {
     let report: Report
 }
 
+// Only one scan may be in flight. A burst of clicks becomes a single follow-up.
+struct RefreshGate {
+    enum Request { case initial, automatic, manual, full }
+    private(set) var running = false
+    private var pending: Request?
+
+    mutating func begin(_ request: Request) -> Bool {
+        if running {
+            if request != .automatic && pending != .full { pending = request }
+            return false
+        }
+        running = true
+        return true
+    }
+
+    mutating func finish() -> Request? {
+        running = false
+        defer { pending = nil }
+        return pending
+    }
+
+    static func wait(interval:Double, elapsed:Double) -> Double {
+        max(0.12,interval-elapsed)
+    }
+}
+
+@MainActor
+private final class ScreenScan {
+    let target: Target
+    let reader = OCR.Session()
+    var report: Report?
+    var surfaces = [ScreenContext.Surface]()
+    var size: CGSize?
+    init(_ target:Target) { self.target = target }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     weak var window: NSWindow?
@@ -47,9 +83,9 @@ final class AppState: ObservableObject {
     @Published var notice: String?
     @Published var stripMessage: String?
     @Published var permitted = false
-    @Published var pack: LanguageAvailability.Status?
+    @Published var pack: PackState?
     @Published var packID = "en"
-    @Published var configuration: TranslationSession.Configuration?
+    @Published var downloadCode: String?
     @Published var downloading = false
     var toggleHotkeys: ((Bool) -> Void)?
     @Published var hotkeysEnabled = true { didSet {
@@ -65,6 +101,9 @@ final class AppState: ObservableObject {
             checkPack(language == "auto" ? "en" : language)
         }
     }
+    @Published var vocabulary = VocabularyMode.automatic {
+        didSet { prefs.set(vocabulary.rawValue,forKey:"vocabulary") }
+    }
     @Published var live = false { didSet { prefs.set(live,forKey:"live") } }
     @Published var delay = 2.0 { didSet { prefs.set(delay,forKey:"delay") } }
     @Published var theme = "auto" { didSet { prefs.set(theme,forKey:"theme") } }
@@ -78,7 +117,13 @@ final class AppState: ObservableObject {
         didSet { prefs.set(glossary,forKey:"glossary") }
     }
 
-    private var targets = [Target]()
+    private var scans = [ScreenScan]()
+    private var gate = RefreshGate()
+    private var wake: Task<Void,Never>?
+    #if DEBUG
+    private(set) var refreshCount = 0
+    private(set) var scannedTiles = 0
+    #endif
     private var mode = ScreenMode.window
     private var sessionID = UUID()
     private var work: Task<Void,Never>?
@@ -94,6 +139,7 @@ final class AppState: ObservableObject {
         #endif
         prefs.register(defaults:["fontScale":1.0,"opacity":1.0,"delay":2.0,"keepHistory":true,"hotkeysEnabled":true])
         language = prefs.string(forKey:"language") ?? "auto"
+        vocabulary = VocabularyMode(rawValue:prefs.string(forKey:"vocabulary") ?? "") ?? .automatic
         live = prefs.bool(forKey:"live")
         monitor = prefs.string(forKey:"monitor") ?? "pointer"
         delay = max(0.5,prefs.double(forKey:"delay"))
@@ -136,15 +182,15 @@ final class AppState: ObservableObject {
         }
     }
     func download(_ code:String? = nil) {
-        guard !downloading else { return }
+        guard !downloading, Translator.systemSupported else { return }
         if let code { checkPack(code) }
         show()
         downloading = true
-        configuration = .init(source:.init(identifier:packID),target:Translator.chinese)
+        downloadCode = packID
     }
     func finishDownload(_ error:Error?) {
         downloading = false
-        configuration = nil
+        downloadCode = nil
         translator.clear()
         checkPack(packID)
         toast(error == nil ? "语言包已就绪，可重新翻译" : "下载未完成，请检查网络并重试")
@@ -216,7 +262,7 @@ final class AppState: ObservableObject {
     }
     private func begin(_ targets:[Target],screen:NSScreen?) {
         guard !targets.isEmpty, let screen else { fail(CaptureError("未找到显示器")); return }
-        self.targets = targets
+        scans = targets.map(ScreenScan.init)
         if case .window(let windowID) = targets.first,
            let target = Capture.windows().first(where: { $0.id == windowID }),
            let app = NSRunningApplication(processIdentifier:target.pid) {
@@ -225,82 +271,108 @@ final class AppState: ObservableObject {
         else if NSApp.isActive { NSApp.hide(nil); NSApp.unhideWithoutActivation() }
         active = true
         overlay.showControls(state:self,screen:screen)
-        refresh()
+        runRefresh(.initial)
     }
-    func refresh() {
-        guard active else { return }
-        work?.cancel()
-        let jobs = targets.map { _ in OCR.Session() }
-        let captureTargets = targets
-        let choice = language
-        busy = true
-        work = Task {
-            var previous = [Int:Report]()
-            var contexts = [Int:[BlenderContext.Surface]]()
+
+    func refresh(force:Bool = false) {
+        runRefresh(force ? .full : .manual)
+    }
+
+    private func runRefresh(_ request:RefreshGate.Request) {
+        guard active, gate.begin(request) else { return }
+        wake?.cancel()
+        wake = nil
+        if request != .automatic { busy = true }
+        work = Task { [self] in
             do {
-                try await Task.sleep(for:.milliseconds(140))
-                repeat {
-                    let content = try await Capture.content()
-                    try Task.checkCancellation()
-                    var updates = [(Int,CaptureFrame,Report)]()
-                    var anyBlender = false
-                    for (index,target) in captureTargets.enumerated() {
-                        let shot = try await Capture.snapshot(target,content:content)
-                        try Task.checkCancellation()
-                        let context = await shot.blenderContext(content:content)
-                        try Task.checkCancellation()
-                        anyBlender = anyBlender || context.isBlender
-                        if latest == nil && anyBlender && !blenderActive { blenderActive = true }
-                        if context.isBlender { overlay.avoidBlenderMenus(in:shot.frame) }
-                        if !blenderWarmed && latest == nil && context.isBlender && captureTargets.count == 1 &&
-                            (choice == "en" || choice == "auto") {
-                            // A cold Vision model can be slow to initialize. Show a local
-                            // pass without blocking on the neural model or language pack.
-                            let quick = OCR.Session(lanes:Chip.m6 ? 3 : 1,useANE:false,fast:true)
-                            if let first = try? await quick.scan(shot.image,source:"en") {
-                                let immediate = try await translator.translate(first.lines,choice:"en",glossary:glossary,context:context,localOnly:true)
-                                try Task.checkCancellation()
-                                if immediate.count > 0 {
-                                    latest = immediate
-                                    overlay.render([(index,shot,immediate)],style:style)
-                                }
-                            }
-                        }
-                        let result = try await jobs[index].scan(shot.image,source:choice)
-                        if context.isBlender { blenderWarmed = true }
-                        try Task.checkCancellation()
-                        if result.processed == 0, contexts[index] == context.surfaces, previous[index] != nil { continue }
-                        if !busy { busy = true }
-                        let report = try await translator.translate(result.lines,choice:choice,glossary:glossary,context:context)
-                        try Task.checkCancellation()
-                        updates.append((index,shot,report))
-                        previous[index] = report
-                        contexts[index] = context.surfaces
-                    }
-                    if !updates.isEmpty {
-                        let reports = captureTargets.indices.compactMap { previous[$0] }
-                        guard let first = reports.first else { throw CaptureError("没有可翻译的内容") }
-                        let issue = reports.first { $0.warning != nil }
-                        let report = Report(lines:reports.flatMap(\.lines),source:issue?.source ?? first.source,warning:issue?.warning,originalChoice:choice)
-                        busy = false
-                        latest = report
-                        if anyBlender != blenderActive { blenderActive = anyBlender }
-                        if report.warning != nil && (packID != report.source || pack == nil) { checkPack(report.source) }
-                        if !report.lines.isEmpty { remember(record(report,title:mode.rawValue,icon:mode.symbol)) }
-                        overlay.render(updates,style:style)
-                    }
-                    if !live || Task.isCancelled { return }
-                    try await Task.sleep(for:.seconds(delay))
-                    try Task.checkCancellation()
-                } while live && active
+                // Allow the picker and main window to disappear on the first capture only.
+                if request == .initial { try await Task.sleep(for:.milliseconds(140)) }
+                let start = ProcessInfo.processInfo.systemUptime
+                try await updateScreens(scans,request:request)
+                try Task.checkCancellation()
+                #if DEBUG
+                refreshCount += 1
+                #endif
+                work = nil
+                if let next = gate.finish() {
+                    runRefresh(next)
+                    return
+                }
+                if busy { busy = false }
+                guard live else { return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                let wait = RefreshGate.wait(interval:delay,elapsed:elapsed)
+                wake = Task { [weak self] in
+                    do { try await Task.sleep(for:.seconds(wait)) } catch { return }
+                    guard let self, self.live, !Task.isCancelled else { return }
+                    self.runRefresh(.automatic)
+                }
             } catch {
                 if !Task.isCancelled { fail(error) }
             }
         }
     }
+
+    private func updateScreens(_ jobs:[ScreenScan], request:RefreshGate.Request) async throws {
+        let choice = language
+        let content = try await Capture.content()
+        try Task.checkCancellation()
+        var updates = [(Int,CaptureFrame,Report)]()
+        var anyBlender = false
+        #if DEBUG
+        scannedTiles = 0
+        #endif
+        for (index,job) in jobs.enumerated() {
+            let shot = try await Capture.snapshot(job.target,content:content)
+            try Task.checkCancellation()
+            let context = await shot.screenContext(content:content,mode:vocabulary)
+            try Task.checkCancellation()
+            anyBlender = anyBlender || context.isBlender
+            if latest == nil && anyBlender && !blenderActive { blenderActive = true }
+            if context.isBlender { overlay.avoidBlenderMenus(in:shot.frame) }
+            if !blenderWarmed && latest == nil && context.isBlender && jobs.count == 1 &&
+                (choice == "en" || choice == "auto") {
+                let quick = OCR.Session(lanes:Chip.m6 ? 3 : 1,useANE:false,fast:true)
+                if let first = try? await quick.scan(shot.image,source:"en") {
+                    let immediate = try await translator.translate(first.lines,choice:"en",glossary:glossary,context:context,localOnly:true)
+                    try Task.checkCancellation()
+                    if immediate.count > 0 {
+                        latest = immediate
+                        overlay.render([(index,shot,immediate)],style:style)
+                    }
+                }
+            }
+            let result = try await job.reader.scan(shot.image,source:choice,force:request == .full)
+            try Task.checkCancellation()
+            #if DEBUG
+            scannedTiles += result.processed
+            #endif
+            if context.isBlender { blenderWarmed = true }
+            // A manual retry still retries incomplete translations even if the pixels match.
+            if result.processed == 0, job.size == shot.frame.size, job.surfaces == context.surfaces,
+               let last = job.report, request == .automatic || last.warning == nil { continue }
+            let report = try await translator.translate(result.lines,choice:choice,glossary:glossary,context:context)
+            try Task.checkCancellation()
+            updates.append((index,shot,report))
+            job.report = report
+            job.surfaces = context.surfaces
+            job.size = shot.frame.size
+        }
+        guard !updates.isEmpty else { return }
+        let reports = jobs.compactMap(\.report)
+        guard let first = reports.first else { throw CaptureError("没有可翻译的内容") }
+        let issue = reports.first { $0.warning != nil }
+        let report = Report(lines:reports.flatMap(\.lines),source:issue?.source ?? first.source,warning:issue?.warning,originalChoice:choice)
+        latest = report
+        if anyBlender != blenderActive { blenderActive = anyBlender }
+        if report.warning != nil && (packID != report.source || pack == nil) { checkPack(report.source) }
+        if !report.lines.isEmpty { remember(record(report,title:mode.rawValue,icon:mode.symbol)) }
+        overlay.render(updates,style:style)
+    }
     func switchLive() {
         live.toggle()
-        if live && !busy { refresh() }
+        if live { runRefresh(.automatic) }
+        else { wake?.cancel(); wake = nil }
     }
     func toggle() {
         guard active else { return }
@@ -310,6 +382,9 @@ final class AppState: ObservableObject {
     func stop(restore:Bool) {
         work?.cancel()
         work = nil
+        wake?.cancel()
+        wake = nil
+        gate = RefreshGate()
         picker.close()
         picking = false
         overlay.close()
@@ -319,7 +394,7 @@ final class AppState: ObservableObject {
         latest = nil
         blenderActive = false
         stripMessage = nil
-        targets = []
+        scans = []
         if restore { show() }
         else if NSApp.isActive && window?.isVisible == false { restoreApp?.activate() }
     }
@@ -382,7 +457,7 @@ final class AppState: ObservableObject {
             process(text:text,title:"剪贴板文本")
         } else { toast("剪贴板中没有图片或文本") }
     }
-    func process(image:CGImage? = nil, text:String? = nil, title:String, source:String? = nil) {
+    func process(image:CGImage? = nil, text:String? = nil, title:String, source:String? = nil, vocabularyMode:VocabularyMode? = nil) {
         stop(restore:false)
         detail = nil
         preview = nil
@@ -397,7 +472,10 @@ final class AppState: ObservableObject {
                     parts = (text ?? "").split(whereSeparator:\.isNewline).map { Fragment(text:String($0),box:.zero) }
                 }
                 if parts.isEmpty { throw CaptureError(image == nil ? "没有可翻译的文本" : "没有识别到文字，请换一张清晰的图片") }
-                let report = try await translator.translate(parts,choice:choice,glossary:glossary)
+                let selected = vocabularyMode ?? vocabulary
+                let mode = selected == .automatic ? VocabularyMode.infer(parts) : selected
+                let context:ScreenContext = mode == .blender ? await CaptureFrame.blenderContext() : .entire(mode)
+                let report = try await translator.translate(parts,choice:choice,glossary:glossary,context:context)
                 try Task.checkCancellation()
                 busy = false
                 let item = record(report,title:title,icon:image == nil ? "doc.text" : "photo")

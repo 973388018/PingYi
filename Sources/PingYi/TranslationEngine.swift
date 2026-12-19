@@ -1,6 +1,7 @@
 import AppKit
 import Vision
 import Translation
+import SwiftUI
 import NaturalLanguage
 
 struct Language: Identifiable, Equatable {
@@ -58,7 +59,7 @@ struct Language: Identifiable, Equatable {
     }
 }
 
-struct Fragment {
+struct Fragment:Equatable {
     let text: String
     // Normalized coordinates, origin at the top left of the captured image.
     let box: CGRect
@@ -91,26 +92,131 @@ struct Report {
     var output: String { lines.map(\.output).joined(separator:"\n") }
 }
 
+enum PackState { case installed, supported, unsupported, dictionaryOnly }
+
+// macOS 15 supplies a session only inside a SwiftUI translationTask. Keep the
+// work inside that closure, scope each request to one view, and always finish
+// the waiting caller, including when the user closes the overlay.
+@available(macOS 15.0, *)
+@MainActor
+final class TranslationRelay:ObservableObject {
+    struct Request {
+        let id:UUID
+        let language:String
+        let run:@MainActor (TranslationSession) async throws -> String?
+    }
+    @Published private(set) var current:Request?
+    private var continuation:CheckedContinuation<String?,Error>?
+    private var timeout:Task<Void,Never>?
+    private var running = false
+
+    func perform(language:String,run:@escaping @MainActor (TranslationSession) async throws -> String?) async throws -> String? {
+        try Task.checkCancellation()
+        let id = UUID()
+        if let previous = current { complete(previous.id,.failure(CancellationError())) }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.continuation = continuation
+                self.current = Request(id:id,language:language,run:run)
+                self.timeout = Task { [weak self] in
+                    do { try await Task.sleep(for:.seconds(30)) } catch { return }
+                    self?.complete(id,.success("系统翻译超时，已保留本地术语。请刷新重试。"))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.complete(id,.failure(CancellationError())) }
+        }
+    }
+
+    func execute(_ request:Request,session:TranslationSession) async {
+        guard current?.id == request.id, !running else { return }
+        running = true
+        do {
+            let message = try await request.run(session)
+            complete(request.id,.success(message))
+        } catch {
+            complete(request.id,.success("系统翻译暂停，已保留本地术语。请刷新重试。"))
+        }
+    }
+
+    private func complete(_ id:UUID,_ result:Result<String?,Error>) {
+        guard current?.id == id else { return }
+        timeout?.cancel()
+        timeout = nil
+        let waiter = continuation
+        continuation = nil
+        running = false
+        current = nil
+        waiter?.resume(with:result)
+    }
+}
+
+@available(macOS 15.0, *)
+struct TranslationHost:View {
+    @ObservedObject var relay:TranslationRelay
+    var body:some View {
+        if let request = relay.current {
+            Color.clear.frame(width:1,height:1)
+                .translationTask(source:.init(identifier:request.language),target:Translator.chinese) { session in
+                    await relay.execute(request,session:session)
+                }.id(request.id)
+        }
+    }
+}
+
 @MainActor
 final class Translator {
     static let chinese = Locale.Language(identifier:"zh-Hans")
     private var cache = [String:String]()
-    private var sessions = [String:TranslationSession]()
-    private let availability = LanguageAvailability()
-    func status(_ code: String) async -> LanguageAvailability.Status {
-        await availability.status(from:.init(identifier:code), to:Self.chinese)
+    // Keep stored properties free of unavailable framework types on macOS 14.
+    private var sessions = [String:AnyObject]()
+    private var relayStorage:AnyObject?
+    @available(macOS 15.0, *)
+    var relay:TranslationRelay {
+        if let existing = relayStorage as? TranslationRelay { return existing }
+        let value = TranslationRelay()
+        relayStorage = value
+        return value
+    }
+    static var systemSupported:Bool {
+        if #available(macOS 15.0, *) { return true }
+        return false
+    }
+    static var useRelay:Bool {
+        #if DEBUG
+        if CommandLine.arguments.contains("--test-relay") { return true }
+        #endif
+        if #available(macOS 26.0, *) { return false }
+        return systemSupported
+    }
+    func status(_ code:String) async -> PackState {
+        guard #available(macOS 15.0, *) else { return .dictionaryOnly }
+        switch await LanguageAvailability().status(from:.init(identifier:code),to:Self.chinese) {
+        case .installed: return .installed
+        case .supported: return .supported
+        default: return .unsupported
+        }
     }
     func clear() { cache.removeAll(); sessions.removeAll() }
 
-    func translate(_ items:[Fragment],choice:String,glossary:[String:String],context:BlenderContext = .empty,localOnly:Bool = false) async throws -> Report {
+    func translate(_ items:[Fragment],choice:String,glossary:[String:String],context:ScreenContext = .empty,localOnly:Bool = false) async throws -> Report {
         try Task.checkCancellation()
         var result = items
         var pending = [Int]()
         for i in result.indices {
             let text = result[i].text
-            let inBlender = context.contains(result[i].box)
-            let match = inBlender ? context.match(text,custom:glossary) : Lexicon.match(text,custom:glossary)
-            if inBlender { result[i] = Fragment(text:text,box:context.labelBox(result[i])) }
+            let match:String?
+            switch context.domain(at:result[i].box) {
+            case .blender:
+                match = context.match(text,custom:glossary)
+                result[i] = Fragment(text:text,box:context.labelBox(result[i]))
+            case .music:
+                let label = MusicVocabulary.removingIndicator(result[i])
+                result[i] = label
+                match = glossary[Lexicon.key(text)] ?? MusicVocabulary.match(label.text,custom:glossary)
+            default:
+                match = Lexicon.match(text,custom:glossary)
+            }
             if let match { result[i].translated = match }
             else if Fragment.isCandidate(text,language:choice) { pending.append(i) }
         }
@@ -138,17 +244,30 @@ final class Translator {
     }
 
     private func fill(_ missing:[String],source:String,prefix:String) async throws -> String? {
+        guard #available(macOS 15.0, *) else { return "macOS 14 使用本地术语库，未匹配的内容保留原文。" }
         let name = Language.find(source).title
         if sessions[source] == nil {
             let state = await status(source)
             try Task.checkCancellation()
             switch state {
-            case .installed: sessions[source] = TranslationSession(installedSource:.init(identifier:source),target:Self.chinese)
+            case .installed:
+                if #available(macOS 26.0, *), !Self.useRelay {
+                    sessions[source] = TranslationSession(installedSource:.init(identifier:source),target:Self.chinese)
+                }
             case .supported: return "下载\(name)语言包可翻译词典以外的内容"
             default: return "系统暂不支持\(name)译中，仅使用词典"
             }
         }
-        guard let session = sessions[source] else { return nil }
+        if let session = sessions[source] as? TranslationSession {
+            return try await fillBatch(missing,source:source,prefix:prefix,session:session)
+        }
+        return try await relay.perform(language:source) { [self] session in
+            try await self.fillBatch(missing,source:source,prefix:prefix,session:session)
+        }
+    }
+
+    @available(macOS 15.0, *)
+    private func fillBatch(_ missing:[String],source:String,prefix:String,session:TranslationSession) async throws -> String? {
         var failed = false
         for base in stride(from:0,to:missing.count,by:32) {
             try Task.checkCancellation()
